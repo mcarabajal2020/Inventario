@@ -240,7 +240,14 @@ class RecepcionMercaderia extends Page
 
         $borrador = $this->borrador();
 
-        if ($cargada = $this->comprobanteYaIngresado($borrador?->id)) {
+        $cargada = $this->comprobanteYaIngresado($borrador?->id);
+
+        // Un registro local sólo corta si sigue vigente: el borrador de
+        // otro es trabajo en curso, y un registro finalizado o con error
+        // sólo vale si el ERP todavía tiene el comprobante. Si se borró
+        // de allí (o se desactivó), el registro es sólo historial y no
+        // impide volver a cargar.
+        if ($cargada && ($cargada->estado === 'borrador' || $this->sigueEnElErp($cargada))) {
 
             [$titulo, $cuerpo] = $this->mensajeComprobanteLocal(
                 $cargada,
@@ -252,6 +259,18 @@ class RecepcionMercaderia extends Page
             $this->notificacion($titulo, $cuerpo, 'danger');
 
             return;
+        }
+
+        if ($cargada) {
+
+            $this->notificacion(
+                'Registro local sin respaldo en el ERP',
+                'El comprobante ' . $this->ptovta . '-' . $this->hoja . '-' . $this->comprobante
+                    . ' ya no está en el ERP: el registro guardado el '
+                    . date('d/m/Y', strtotime($cargada->fecha)) . ' por ' . $cargada->user_id
+                    . ' queda como historial y se permite volver a cargarlo.',
+                'warning'
+            );
         }
 
         // El comprobante puede no estar en esta aplicación y ya existir en
@@ -516,7 +535,12 @@ class RecepcionMercaderia extends Page
         $comprobante = (string) $recepcion->comprobante;
 
         if ($cargada = $this->comprobanteYaIngresado($recepcion->id, $recepcion)) {
-            return $this->mensajeComprobanteLocal($cargada, $ptovta, (string) $recepcion->hoja, $comprobante);
+            // Mismo criterio que al iniciar: el borrador de otro corta
+            // siempre; un registro finalizado o con error sólo si el ERP
+            // todavía lo tiene. Si se borró de allí, no corta.
+            if ($cargada->estado === 'borrador' || $this->sigueEnElErp($cargada)) {
+                return $this->mensajeComprobanteLocal($cargada, $ptovta, (string) $recepcion->hoja, $comprobante);
+            }
         }
 
         try {
@@ -548,6 +572,40 @@ class RecepcionMercaderia extends Page
         }
 
         return null;
+    }
+
+    /**
+     * ¿El comprobante de un registro local sigue activo en el ERP?
+     *
+     * El ERP es la fuente de verdad: si el comprobante se borró (o se
+     * desactivó con `inactivo = 1`) de `comcbt`/`stkmov`, el registro
+     * local es sólo historial y ya no debe cortar una nueva carga.
+     *
+     * Si la base del ERP no responde, `buscar()` y `recepcionEnErp()`
+     * devuelven null y el registro queda sin cortar: el ERP valida el
+     * duplicado igual al guardar (paso3), así que no se arriesga nada.
+     */
+    protected function sigueEnElErp(Recepcion $recepcion): bool
+    {
+        try {
+            if ($this->comprobanteErp()->buscar(
+                (int) $recepcion->ptovta,
+                (int) $recepcion->comprobante,
+                (int) $recepcion->proveedor_cod
+            )) {
+                return true;
+            }
+
+            return (bool) $this->comprobanteErp()->recepcionEnErp(
+                (int) $recepcion->ptovta,
+                (int) $recepcion->comprobante
+            );
+        } catch (Exception $e) {
+            Log::warning('No se pudo verificar el comprobante en el ERP: ' . $e->getMessage());
+
+            // Sin respuesta del ERP se conserva el corte actual.
+            return true;
+        }
     }
 
     /**

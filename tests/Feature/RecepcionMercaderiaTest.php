@@ -493,6 +493,18 @@ class RecepcionMercaderiaTest extends TestCase
     {
         $this->fakeSis();
 
+        // El registro local sólo corta si el ERP todavía lo tiene.
+        $this->stubComprobanteErp([
+            'ptovta' => 1,
+            'comprobante' => 3,
+            'fecha' => '2026-10-01 00:00:00',
+            'proveedor' => 'Proveedor Test',
+            'proveedor_cod' => 'P1',
+            'usuario' => 'otro-usuario',
+            'origen' => 'comcbt',
+            'parcial' => false,
+        ]);
+
         Recepcion::create([
             'fecha' => '2026-10-01',
             'deposito_cod' => 'D1',
@@ -507,6 +519,73 @@ class RecepcionMercaderiaTest extends TestCase
         ]);
 
         // Números cargados sin los ceros: sigue siendo el mismo comprobante.
+        $component = Livewire::test(RecepcionMercaderia::class)
+            ->set('deposito', 'D1')
+            ->set('proveedor', 'P1')
+            ->set('ptovta', '1')
+            ->set('hoja', '2')
+            ->set('comprobante', '3')
+            ->call('iniciar')
+            ->assertNotified('Comprobante ya ingresado');
+
+        $this->assertNull($component->get('recepcion'));
+
+        $this->assertDatabaseCount('recepciones', 1);
+    }
+
+    public function test_inicia_si_el_registro_local_ya_no_esta_en_el_erp(): void
+    {
+        // El ERP borró (o desactivó) la recepción: el registro local
+        // quedó como historial y no debe cortar la nueva carga.
+        $this->fakeSis();
+
+        Recepcion::create([
+            'fecha' => '2026-10-28',
+            'deposito_cod' => 'D1',
+            'deposito_nom' => 'Depósito Central',
+            'proveedor_cod' => 'P1',
+            'proveedor_nom' => 'Proveedor Test',
+            'ptovta' => '0001',
+            'hoja' => '0001',
+            'comprobante' => '00007',
+            'estado' => 'finalizada',
+            'user_id' => 'maxi',
+        ]);
+
+        $component = Livewire::test(RecepcionMercaderia::class)
+            ->set('deposito', 'D1')
+            ->set('proveedor', 'P1')
+            ->set('ptovta', '1')
+            ->set('hoja', '1')
+            ->set('comprobante', '7')
+            ->call('iniciar')
+            ->assertNotified('Registro local sin respaldo en el ERP');
+
+        $this->assertNotNull($component->get('recepcion'));
+
+        // Sigue existiendo el registro anterior y se crea el nuevo.
+        $this->assertDatabaseCount('recepciones', 2);
+    }
+
+    public function test_bloquea_si_hay_un_borrador_de_otro_usuario(): void
+    {
+        // El borrador es trabajo en curso: corta aunque el ERP no tenga
+        // todavía nada que consultar.
+        $this->fakeSis();
+
+        Recepcion::create([
+            'fecha' => '2026-10-27',
+            'deposito_cod' => 'D1',
+            'deposito_nom' => 'Depósito Central',
+            'proveedor_cod' => 'P1',
+            'proveedor_nom' => 'Proveedor Test',
+            'ptovta' => '0001',
+            'hoja' => '0002',
+            'comprobante' => '00003',
+            'estado' => 'borrador',
+            'user_id' => 'otra-persona',
+        ]);
+
         $component = Livewire::test(RecepcionMercaderia::class)
             ->set('deposito', 'D1')
             ->set('proveedor', 'P1')
@@ -563,6 +642,18 @@ class RecepcionMercaderiaTest extends TestCase
     {
         $this->fakeSis();
 
+        // El ERP lo rechazó por duplicado, o sea que lo sigue teniendo.
+        $this->stubComprobanteErp([
+            'ptovta' => 2,
+            'comprobante' => 310,
+            'fecha' => '2026-10-08 00:00:00',
+            'proveedor' => 'Proveedor Test',
+            'proveedor_cod' => 'P1',
+            'usuario' => 'otro-usuario',
+            'origen' => 'comcbt',
+            'parcial' => false,
+        ]);
+
         Recepcion::create([
             'fecha' => '2026-10-08',
             'deposito_cod' => 'D1',
@@ -590,6 +681,40 @@ class RecepcionMercaderiaTest extends TestCase
         $this->assertNull($component->get('recepcion'));
 
         $this->assertDatabaseCount('recepciones', 1);
+    }
+
+    public function test_reintenta_si_el_erp_ya_no_tiene_el_comprobante_rechazado(): void
+    {
+        // El duplicado se limpió en el ERP: el registro en error deja de
+        // cortar y se puede volver a intentar sin borrarlo a mano.
+        $this->fakeSis();
+
+        Recepcion::create([
+            'fecha' => '2026-10-08',
+            'deposito_cod' => 'D1',
+            'deposito_nom' => 'Depósito Central',
+            'proveedor_cod' => 'P1',
+            'proveedor_nom' => 'Proveedor Test',
+            'ptovta' => '2',
+            'hoja' => '1',
+            'comprobante' => '310',
+            'estado' => 'error',
+            'mensaje' => 'Se encontraron duplicados del número de comprobante, para el centro emisor y tipo de movimiento indicados.',
+            'user_id' => 'otro-usuario',
+        ]);
+
+        $component = Livewire::test(RecepcionMercaderia::class)
+            ->set('deposito', 'D1')
+            ->set('proveedor', 'P1')
+            ->set('ptovta', '2')
+            ->set('hoja', '1')
+            ->set('comprobante', '310')
+            ->call('iniciar')
+            ->assertNotified('Registro local sin respaldo en el ERP');
+
+        $this->assertNotNull($component->get('recepcion'));
+
+        $this->assertDatabaseCount('recepciones', 2);
     }
 
     public function test_no_inicia_si_la_api_del_sis_detecta_duplicado_en_paso2(): void
@@ -1179,6 +1304,48 @@ class RecepcionMercaderiaTest extends TestCase
         $this->assertNotNull($component->get('recepcion'));
 
         $this->assertDatabaseCount('recepciones', 1);
+    }
+
+    public function test_finaliza_aunque_el_registro_anterior_ya_no_esta_en_el_erp(): void
+    {
+        // Mismo caso que al iniciar: el ERP borró la recepción anterior,
+        // así que el registro local no corta ni al iniciar ni al guardar.
+        $this->fakeSis([
+            '*/articulos/*' => Http::response([
+                ['artcod' => 'A1', 'artdes' => 'Artículo Test'],
+            ]),
+            '*/recepcion-mercaderia/paso1/*' => Http::response(['message' => 'OK']),
+            '*/recepcion-mercaderia/paso2/*' => Http::response(['message' => 'OK']),
+            '*/recepcion-mercaderia/paso3/*' => Http::response(['message' => 'Movimiento de stock creado']),
+        ]);
+
+        Recepcion::create([
+            'fecha' => '2026-10-01',
+            'deposito_cod' => 'D1',
+            'deposito_nom' => 'Depósito Central',
+            'proveedor_cod' => 'P1',
+            'proveedor_nom' => 'Proveedor Test',
+            'ptovta' => '0001',
+            'hoja' => '0002',
+            'comprobante' => '00003',
+            'estado' => 'finalizada',
+            'user_id' => 'maxi',
+        ]);
+
+        $componente = $this->iniciarRecepcion();
+
+        // Al iniciar ya se avisa que el registro local quedó sin respaldo.
+        $componente->assertNotified('Registro local sin respaldo en el ERP');
+
+        $componente->set('codigo', 'A1')
+            ->set('cantidad', 4)
+            ->call('agregar')
+            ->call('finalizar');
+
+        // Siguen el registro anterior y el nuevo.
+        $this->assertDatabaseCount('recepciones', 2);
+
+        Http::assertSent(fn ($request) => str_contains($request->url(), '/recepcion-mercaderia/paso3/'));
     }
 
     public function test_busca_el_proveedor_por_cuit_o_numero_de_cuenta(): void

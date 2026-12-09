@@ -49,6 +49,7 @@ class ComprobanteErpTest extends TestCase
             $table->integer('cbtcod');
             $table->integer('tmscod');
             $table->integer('inactivo');
+            $table->integer('cmpnrohoj')->default(1);
             $table->string('cbtfec')->nullable();
             $table->string('cmpctacod');
             $table->string('usrregis')->nullable();
@@ -81,7 +82,7 @@ class ComprobanteErpTest extends TestCase
         ]);
     }
 
-    private function stkmov(int $puntoDeVenta, int $comprobante, string $proveedorCod, int $detalles = 1): void
+    private function stkmov(int $puntoDeVenta, int $comprobante, string $proveedorCod, int $detalles = 1, int $hoja = 1): void
     {
         $id = DB::connection('mutualnew')->table('stkmov')->insertGetId([
             'cemcod' => $puntoDeVenta,
@@ -89,6 +90,7 @@ class ComprobanteErpTest extends TestCase
             'cbtcod' => 80,
             'tmscod' => 6,
             'inactivo' => 0,
+            'cmpnrohoj' => $hoja,
             'cbtfec' => '2026-10-07',
             'cmpctacod' => $proveedorCod,
             'usrregis' => 'Carlos',
@@ -184,5 +186,52 @@ class ComprobanteErpTest extends TestCase
         $this->assertNull($this->erp->recepcionEnErp(1, 3));
         $this->assertNull($this->erp->recepcionEnErp(2, 2));
         $this->assertNull($this->erp->recepcionEnErp(1, 77412));
+    }
+
+    /* ----------------------------------------------------------------
+     |  Hojas de una misma factura
+     * ------------------------------------------------------------- */
+
+    public function test_no_bloquea_si_en_el_erp_esta_cargada_otra_hoja(): void
+    {
+        // La factura 1-2 tiene la hoja 1 cargada: la hoja 2 es otra hoja
+        // y no es duplicado (el ERP guarda la hoja en cmpnrohoj).
+        $this->stkmov(1, 2, '14487', hoja: 1);
+
+        $this->assertNull($this->erp->buscar(1, 2, 14487, 2));
+        $this->assertNull($this->erp->recepcionEnErp(1, 2, 2));
+    }
+
+    public function test_bloquea_si_esa_hoja_ya_esta_en_el_erp(): void
+    {
+        $this->stkmov(1, 2, '14487', hoja: 2);
+
+        $fila = $this->erp->buscar(1, 2, 14487, 2);
+
+        $this->assertNotNull($fila);
+        $this->assertSame('stkmov', $fila['origen']);
+
+        // La hoja 1 de esa misma factura no está cargada: no corta.
+        $this->assertNull($this->erp->buscar(1, 2, 14487, 1));
+        $this->assertNull($this->erp->recepcionEnErp(1, 2, 1));
+    }
+
+    public function test_sin_hoja_sigue_como_antes(): void
+    {
+        // Sin hoja (los llamados viejos) no se filtra por cmpnrohoj.
+        $this->stkmov(1, 2, '14487', hoja: 3);
+
+        $this->assertNotNull($this->erp->buscar(1, 2, 14487));
+        $this->assertNotNull($this->erp->recepcionEnErp(1, 2));
+    }
+
+    public function test_con_hoja_mayor_a_uno_no_mira_comcbt(): void
+    {
+        // comcbt es una fila por comprobante + proveedor, sin hoja: si
+        // sólo se mirara, la hoja 2 nunca podría cargarse.
+        $this->comcbt(1, 2, '14487');
+
+        $this->assertNotNull($this->erp->buscar(1, 2, 14487, 1));
+        $this->assertNull($this->erp->buscar(1, 2, 14487, 2));
     }
 }

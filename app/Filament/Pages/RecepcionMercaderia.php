@@ -277,7 +277,7 @@ class RecepcionMercaderia extends Page
         // el ERP (lo cargó otro sistema o se cargó directo en el ERP).
         // Si la consulta falla no se bloquea la carga.
         try {
-            $enErp = $this->comprobanteErp()->buscar((int) $this->ptovta, (int) $this->comprobante, (int) $this->proveedor);
+            $enErp = $this->comprobanteErp()->buscar((int) $this->ptovta, (int) $this->comprobante, (int) $this->proveedor, (int) $this->hoja);
         } catch (Exception $e) {
             Log::warning('No se pudo validar el comprobante en el ERP: ' . $e->getMessage());
 
@@ -299,7 +299,7 @@ class RecepcionMercaderia extends Page
         // movimiento, sin mirar la cuenta, y lo va a rechazar: se avisa
         // antes de cargar los artículos para no llegar hasta el final.
         try {
-            $ajena = $this->comprobanteErp()->recepcionEnErp((int) $this->ptovta, (int) $this->comprobante);
+            $ajena = $this->comprobanteErp()->recepcionEnErp((int) $this->ptovta, (int) $this->comprobante, (int) $this->hoja);
         } catch (Exception $e) {
             Log::warning('No se pudo consultar el movimiento en el ERP: ' . $e->getMessage());
 
@@ -547,7 +547,8 @@ class RecepcionMercaderia extends Page
             $enErp = $this->comprobanteErp()->buscar(
                 (int) $recepcion->ptovta,
                 (int) $recepcion->comprobante,
-                (int) $recepcion->proveedor_cod
+                (int) $recepcion->proveedor_cod,
+                (int) $recepcion->hoja
             );
         } catch (Exception $e) {
             Log::warning('No se pudo validar el comprobante en el ERP: ' . $e->getMessage());
@@ -560,7 +561,7 @@ class RecepcionMercaderia extends Page
         }
 
         try {
-            $ajena = $this->comprobanteErp()->recepcionEnErp((int) $recepcion->ptovta, (int) $recepcion->comprobante);
+            $ajena = $this->comprobanteErp()->recepcionEnErp((int) $recepcion->ptovta, (int) $recepcion->comprobante, (int) $recepcion->hoja);
         } catch (Exception $e) {
             Log::warning('No se pudo consultar el movimiento en el ERP: ' . $e->getMessage());
 
@@ -591,14 +592,16 @@ class RecepcionMercaderia extends Page
             if ($this->comprobanteErp()->buscar(
                 (int) $recepcion->ptovta,
                 (int) $recepcion->comprobante,
-                (int) $recepcion->proveedor_cod
+                (int) $recepcion->proveedor_cod,
+                (int) $recepcion->hoja
             )) {
                 return true;
             }
 
             return (bool) $this->comprobanteErp()->recepcionEnErp(
                 (int) $recepcion->ptovta,
-                (int) $recepcion->comprobante
+                (int) $recepcion->comprobante,
+                (int) $recepcion->hoja
             );
         } catch (Exception $e) {
             Log::warning('No se pudo verificar el comprobante en el ERP: ' . $e->getMessage());

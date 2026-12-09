@@ -48,11 +48,21 @@ class ComprobanteErp
      * si el comprobante existe pero con otra cuenta no es duplicado y se
      * devuelve null. Sin proveedor (`null`) se compara sólo por punto de
      * venta + comprobante, como antes.
+     *
+     * Con `$hoja` la búsqueda es **por hoja**: el ERP guarda la hoja en
+     * `stkmov.cmpnrohoj` y una misma factura puede tener varias (la 1, la
+     * 2, …) como filas distintas — hay 94 de esas en la base, todas
+     * activas. Sólo corta si **esa** hoja ya está cargada. `comcbt` no
+     * distingue hojas (es una fila por comprobante + proveedor), así que
+     * con hoja > 1 no se mira: el duplicado lo decide `stkmov` y, sobre
+     * todo, el `paso2` del ERP.
      */
-    public function buscar(int $puntoDeVenta, int $comprobante, ?int $proveedorCod = null): ?array
+    public function buscar(int $puntoDeVenta, int $comprobante, ?int $proveedorCod = null, ?int $hoja = null): ?array
     {
         try {
-            $fila = $this->comcbt($puntoDeVenta, $comprobante, $proveedorCod);
+            $fila = $hoja !== null && $hoja > 1
+                ? null
+                : $this->comcbt($puntoDeVenta, $comprobante, $proveedorCod);
 
             if ($fila) {
                 return [
@@ -67,7 +77,7 @@ class ComprobanteErp
                 ];
             }
 
-            $movimiento = $this->stkmov($puntoDeVenta, $comprobante, $proveedorCod);
+            $movimiento = $this->stkmov($puntoDeVenta, $comprobante, $proveedorCod, $hoja);
         } catch (Exception $e) {
             Log::warning('No se pudo consultar el comprobante en el ERP: ' . $e->getMessage());
 
@@ -90,12 +100,13 @@ class ComprobanteErp
      * para el centro emisor y tipo de movimiento indicados."*).
      *
      * Se usa justo antes de enviar, para cortar el guardado y avisar en vez
-     * de regalar un llamado al ERP que termina en 500.
+     * de regalar un llamado al ERP que termina en 500. Con `$hoja` sólo
+     * corta si **esa** hoja ya está cargada.
      */
-    public function recepcionEnErp(int $puntoDeVenta, int $comprobante): ?array
+    public function recepcionEnErp(int $puntoDeVenta, int $comprobante, ?int $hoja = null): ?array
     {
         try {
-            $movimiento = $this->stkmov($puntoDeVenta, $comprobante, null);
+            $movimiento = $this->stkmov($puntoDeVenta, $comprobante, null, $hoja);
         } catch (Exception $e) {
             Log::warning('No se pudo consultar el movimiento en el ERP: ' . $e->getMessage());
 
@@ -139,7 +150,7 @@ class ComprobanteErp
         return $query->first();
     }
 
-    protected function stkmov(int $puntoDeVenta, int $comprobante, ?int $proveedorCod): ?object
+    protected function stkmov(int $puntoDeVenta, int $comprobante, ?int $proveedorCod, ?int $hoja = null): ?object
     {
         $query = DB::connection('mutualnew')
             ->table('stkmov')
@@ -150,6 +161,13 @@ class ComprobanteErp
             ->where('stkmov.cbtcod', 80)
             ->where('stkmov.tmscod', 6)
             ->where('stkmov.inactivo', 0);
+
+        // Sólo corta si esa hoja concreta ya está cargada: el ERP guarda
+        // la hoja en cmpnrohoj y las hojas de una misma factura son filas
+        // distintas.
+        if ($hoja !== null) {
+            $query->where('stkmov.cmpnrohoj', $hoja);
+        }
 
         if (! is_null($proveedorCod)) {
             $query->where('stkmov.cmpctacod', $proveedorCod);

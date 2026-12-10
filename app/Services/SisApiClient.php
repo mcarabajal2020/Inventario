@@ -371,13 +371,22 @@ class SisApiClient
      *   se mandan juntos por si el ERP usa `remcbtnro` en otra rama (es el
      *   campo del payload original de la pantalla).
      * - `stkcan` entero cuando no tiene decimales (la pantalla manda ints).
+     * - `hoja`: **va también en el paso3**, no sólo en el paso2. El ERP
+     *   construye el `id` de `stkmov` con la hoja y, sin este campo, la
+     *   escribe siempre como `00` (verificado en la base: las 5.272
+     *   recepciones que entraron por la API tienen `...00` en el `id`
+     *   aunque `cmpnrohoj` sea 1, 2, 3 o 4; las del escritorio escriben
+     *   `01`, `02`, `03`). Con la hoja mal escrita, cargar la hoja 2 de
+     *   una factura que ya tiene la hoja 1 generaba **el mismo `id`** y
+     *   el ERP contestaba *"Ya existe un comprobante con los datos clave
+     *   asociados"*.
      *
      * Cada artículo va sólo con `artcod` y `stkcan`, igual que la pantalla
      * (`depcod`/`stkpre` viajan a nivel de cabecera).
      *
      * @param  array{artcod: string, stkcan: float}[]  $articulos
      */
-    public function recepcionPaso3(string $fecha, string $puntoVenta, string $proveedor, string $comprobante, string $deposito, array $articulos): array
+    public function recepcionPaso3(string $fecha, string $puntoVenta, string $proveedor, string $comprobante, string $hoja, string $deposito, array $articulos): array
     {
         $detalles = array_map(function ($articulo) {
             $stkcan = $articulo['stkcan'];
@@ -397,6 +406,7 @@ class SisApiClient
             'cbtnro' => (int) $comprobante,
             'remcbtnro' => (int) $comprobante,
             'remcbtfec' => $fecha,
+            'hoja' => (int) $hoja,
             'succod' => $this->sucursalDelDeposito($deposito),
             'depcod' => $deposito,
             'articulos' => $detalles,

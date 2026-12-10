@@ -1384,6 +1384,68 @@ class RecepcionMercaderiaTest extends TestCase
         $this->assertDatabaseCount('recepciones', 0);
     }
 
+    public function test_el_paso3_manda_la_hoja_para_no_repetir_el_id(): void
+    {
+        // Sin la hoja en el paso3 el ERP escribía `00` en el id de stkmov
+        // (verificado en la base:5272 filas de la API con `...00`), así
+        // que la hoja 2 chocaba con la hoja 1: *"Ya existe un comprobante
+        // con los datos clave asociados"*.
+        $this->fakeSis([
+            '*/articulos/*' => Http::response([
+                ['artcod' => 'A1', 'artdes' => 'Artículo Test'],
+            ]),
+            '*/recepcion-mercaderia/paso1/*' => Http::response(['message' => 'OK']),
+            '*/recepcion-mercaderia/paso2/*' => Http::response(['message' => 'OK']),
+            '*/recepcion-mercaderia/paso3/*' => Http::response(['message' => 'Movimiento de stock creado']),
+        ]);
+
+        $this->iniciarRecepcion()
+            ->set('codigo', 'A1')
+            ->set('cantidad', 4)
+            ->call('agregar')
+            ->call('finalizar');
+
+        Http::assertSent(function ($request) {
+            return str_contains($request->url(), '/recepcion-mercaderia/paso3/')
+                && $request['hoja'] === 2;
+        });
+    }
+
+    public function test_avisa_si_el_erp_ya_tiene_el_comprobante_en_otra_hoja(): void
+    {
+        // El número ya está cargado en el ERP pero en OTRA hoja: la
+        // validación al guardar puede no distinguir hojas, así que se
+        // avisa antes de cargar los artículos (sin bloquear).
+        $this->fakeSis();
+
+        $fila = [
+            'ptovta' => 1,
+            'comprobante' => 3,
+            'fecha' => '2026-12-07 00:00:00',
+            'proveedor' => null,
+            'proveedor_cod' => 'P1',
+            'usuario' => 'Dbertinat',
+            'hoja' => 1,
+            'origen' => 'stkmov',
+            'parcial' => false,
+        ];
+
+        $erp = Mockery::mock(ComprobanteErp::class);
+        $erp->shouldReceive('buscar')->andReturn(null);
+        $erp->shouldReceive('recepcionEnErp')
+            ->andReturnUsing(fn ($ptovta, $comprobante, $hoja = null) => $hoja === null ? $fila : null);
+        $this->instance(ComprobanteErp::class, $erp);
+
+        Livewire::test(RecepcionMercaderia::class)
+            ->set('deposito', 'D1')
+            ->set('proveedor', 'P1')
+            ->set('ptovta', '1')
+            ->set('hoja', '2')
+            ->set('comprobante', '3')
+            ->call('iniciar')
+            ->assertNotified('El ERP ya tiene este comprobante');
+    }
+
     public function test_finaliza_aunque_el_registro_anterior_ya_no_esta_en_el_erp(): void
     {
         // Mismo caso que al iniciar: el ERP borró la recepción anterior,

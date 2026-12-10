@@ -129,6 +129,7 @@ class ComprobanteErp
             'proveedor' => null,
             'proveedor_cod' => $movimiento->cmpctacod,
             'usuario' => $movimiento->usrregis,
+            'hoja' => isset($movimiento->cmpnrohoj) ? (int) $movimiento->cmpnrohoj : null,
             'origen' => 'stkmov',
             'parcial' => (int) $movimiento->detalles === 0,
         ];
@@ -154,7 +155,7 @@ class ComprobanteErp
     {
         $query = DB::connection('mutualnew')
             ->table('stkmov')
-            ->select('stkmov.cemcod', 'stkmov.cbtnro', 'stkmov.cbtfec', 'stkmov.cmpctacod', 'stkmov.usrregis')
+            ->select('stkmov.cemcod', 'stkmov.cbtnro', 'stkmov.cbtfec', 'stkmov.cmpctacod', 'stkmov.usrregis', 'stkmov.cmpnrohoj')
             ->selectRaw('(SELECT COUNT(*) FROM stkmovart WHERE stkmovart.id = stkmov.id) as detalles')
             ->where('stkmov.cemcod', $puntoDeVenta)
             ->where('stkmov.cbtnro', $comprobante)

@@ -312,6 +312,30 @@ class RecepcionMercaderia extends Page
                 $this->mensajeRecepcionAjena($ajena, (string) $this->ptovta, (string) $this->comprobante),
                 'warning'
             );
+        } else {
+            // Aviso no bloqueante: el número ya está cargado en el ERP en
+            // OTRA hoja (la de este número ya se cortó arriba). La
+            // validación del ERP al guardar puede no distinguir hojas, así
+            // que se avisa antes de cargar los artículos para no llegar
+            // hasta el final con la carga hecha.
+            try {
+                $otraHoja = $this->comprobanteErp()->recepcionEnErp((int) $this->ptovta, (int) $this->comprobante);
+            } catch (Exception $e) {
+                $otraHoja = null;
+            }
+
+            if ($otraHoja) {
+                $this->notificacion(
+                    'El ERP ya tiene este comprobante',
+                    'El número ' . $this->ptovta . '-' . $this->comprobante
+                        . ' ya está cargado en el ERP'
+                        . (! empty($otraHoja['hoja']) ? ' (hoja ' . $otraHoja['hoja'] . ')' : '')
+                        . ' a nombre del proveedor N° ' . ($otraHoja['proveedor_cod'] ?? '—')
+                        . (! empty($otraHoja['usuario']) ? ', lo cargó ' . $otraHoja['usuario'] : '')
+                        . '. Puede seguir cargando esta hoja, pero el ERP puede rechazarlo al guardar.',
+                    'warning'
+                );
+            }
         }
 
         try {
@@ -891,6 +915,7 @@ class RecepcionMercaderia extends Page
                 $recepcion->ptovta,
                 $recepcion->proveedor_cod,
                 $recepcion->comprobante,
+                $recepcion->hoja,
                 $recepcion->deposito_cod,
                 $articulos
             );

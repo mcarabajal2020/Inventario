@@ -293,11 +293,12 @@ class RecepcionMercaderia extends Page
             return;
         }
 
-        // Aviso no bloqueante: al abrir, la comparación es por proveedor, así
-        // que el mismo número de otra cuenta deja cargar. Pero el ERP valida
-        // el duplicado al guardar (paso3) por centro emisor + tipo de
-        // movimiento, sin mirar la cuenta, y lo va a rechazar: se avisa
-        // antes de cargar los artículos para no llegar hasta el final.
+        // Aviso no bloqueante: al abrir, la comparación es por proveedor,
+        // así que el mismo número de otra cuenta deja cargar. El esquema
+        // del ERP admite repetir el número entre proveedores (stkmov.id y
+        // la clave de comcbt incluyen la cuenta), así que no se corta: se
+        // avisa antes de cargar los artículos para que se verifique si es
+        // el mismo comprobante.
         try {
             $ajena = $this->comprobanteErp()->recepcionEnErp((int) $this->ptovta, (int) $this->comprobante, (int) $this->hoja);
         } catch (Exception $e) {
@@ -308,7 +309,7 @@ class RecepcionMercaderia extends Page
 
         if ($ajena) {
             $this->notificacion(
-                'El ERP puede rechazar este comprobante',
+                'El ERP ya tiene este comprobante',
                 $this->mensajeRecepcionAjena($ajena, (string) $this->ptovta, (string) $this->comprobante),
                 'warning'
             );
@@ -512,9 +513,11 @@ class RecepcionMercaderia extends Page
     }
 
     /**
-     * Aviso (no bloqueante al iniciar) cuando el número ya es una recepción
-     * del ERP de **otro** proveedor: la carga se abre porque la comparación
-     * es por proveedor, pero al guardar el ERP lo rechaza igual.
+     * Aviso (no bloqueante) cuando el número ya es una recepción del ERP
+     * de **otro** proveedor: se deja cargar porque el esquema del ERP
+     * admite repetir el número entre proveedores (`stkmov.id` y la clave
+     * de `comcbt` incluyen la cuenta), pero conviene verificarlo antes de
+     * cargar los artículos.
      */
     protected function mensajeRecepcionAjena(array $fila, string $ptovta, string $comprobante): string
     {
@@ -537,9 +540,8 @@ class RecepcionMercaderia extends Page
             ? ', y quedó sin detalle (carga interrumpida).'
             : '.';
 
-        return $cuerpo . ' El ERP no permite repetir el número en el mismo punto de venta'
-            . ' ni cambiando de proveedor: hay que corregir o anular esa recepción en el ERP'
-            . ' antes de guardar esta.';
+        return $cuerpo . ' Si es el mismo comprobante, hay que corregirlo o anularlo'
+            . ' en el ERP antes de cargar; si es de otro proveedor puede seguir cargando.';
     }
 
     /**
@@ -547,11 +549,12 @@ class RecepcionMercaderia extends Page
      * comprobante ya existe no se llama a ningún paso de la API y se avisa
      * [título, cuerpo]; si no existe, null y se guarda.
      *
-     * A diferencia de al iniciar, acá también corta el número que ya es
-     * recepción del ERP con **otro** proveedor (`recepcionEnErp()`): el
-     * paso3 valida el duplicado por centro emisor + tipo de movimiento sin
-     * mirar la cuenta, así que ese envío terminaría en el error
-     * *"Se encontraron duplicados del número de comprobante…"*.
+     * Corta sólo cuando el **mismo proveedor** ya tiene ese número y esa
+     * hoja (`buscar()`, que filtra por cuenta). El caso de **otro
+     * proveedor** ya no corta acá: el esquema del ERP permite repetir el
+     * número entre proveedores (`stkmov.id` y la clave de `comcbt` incluyen
+     * `ctacod`, y hay25 números repetidos entre proveedores en otros tipos
+     * de movimiento), así que el veredicto lo da el `paso3` al guardar.
      */
     protected function bloqueoDeDuplicado(Recepcion $recepcion): ?array
     {
@@ -582,18 +585,6 @@ class RecepcionMercaderia extends Page
 
         if ($enErp) {
             return $this->mensajeComprobanteEnErp($enErp, $ptovta, $comprobante);
-        }
-
-        try {
-            $ajena = $this->comprobanteErp()->recepcionEnErp((int) $recepcion->ptovta, (int) $recepcion->comprobante, (int) $recepcion->hoja);
-        } catch (Exception $e) {
-            Log::warning('No se pudo consultar el movimiento en el ERP: ' . $e->getMessage());
-
-            $ajena = null;
-        }
-
-        if ($ajena) {
-            return ['Comprobante ya existe en el ERP', $this->mensajeRecepcionAjena($ajena, $ptovta, $comprobante)];
         }
 
         return null;

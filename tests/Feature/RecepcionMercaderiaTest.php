@@ -1193,8 +1193,9 @@ class RecepcionMercaderiaTest extends TestCase
         $this->fakeSis();
 
         // El 1-2 ya es recepción del ERP del proveedor 12023 (lo cargó
-        // Carlos): al abrir se deja cargar porque la comparación es por
-        // proveedor, pero se avisa que el paso3 lo va a rechazar.
+        // Carlos): al abrir se deja cargar (el esquema del ERP admite
+        // repetir el número entre proveedores) y se avisa para que se
+        // verifique si es el mismo comprobante.
         $this->stubComprobanteErp(null, null, [
             'ptovta' => 1,
             'comprobante' => 2,
@@ -1207,14 +1208,14 @@ class RecepcionMercaderiaTest extends TestCase
         ]);
 
         $component = $this->iniciarRecepcion()
-            ->assertNotified('El ERP puede rechazar este comprobante');
+            ->assertNotified('El ERP ya tiene este comprobante');
 
         $this->assertNotNull($component->get('recepcion'));
 
         $this->assertDatabaseCount('recepciones', 1);
     }
 
-    public function test_no_envia_al_erp_si_el_comprobante_es_recepcion_de_otro_proveedor(): void
+    public function test_envia_al_erp_si_el_comprobante_es_recepcion_de_otro_proveedor(): void
     {
         $this->fakeSis([
             '*/articulos/*' => Http::response([
@@ -1236,20 +1237,21 @@ class RecepcionMercaderiaTest extends TestCase
             'parcial' => false,
         ]);
 
-        // Se carga todo y recién al guardar corre la misma validación: el
-        // número ya es recepción de otra cuenta y el ERP lo rechazaría.
+        // El número ya es recepción de OTRA cuenta: el esquema del ERP
+        // lo permite (stkmov.id y la clave de comcbt incluyen el
+        // proveedor), así que no se corta y el veredicto lo da el paso3.
         $this->iniciarRecepcion()
             ->set('codigo', 'A1')
             ->set('cantidad', 4)
             ->call('agregar')
             ->call('finalizar')
-            ->assertNotified('Comprobante ya existe en el ERP');
+            ->assertNotified('Recepción guardada');
 
         $recepcion = Recepcion::first();
 
-        $this->assertSame('borrador', $recepcion->estado);
+        $this->assertSame('finalizada', $recepcion->estado);
 
-        Http::assertNotSent(fn ($request) => str_contains($request->url(), '/recepcion-mercaderia/paso3/'));
+        Http::assertSent(fn ($request) => str_contains($request->url(), '/recepcion-mercaderia/paso3/'));
     }
 
     public function test_no_envia_al_erp_si_el_comprobante_existe_en_el_erp_con_el_mismo_proveedor(): void

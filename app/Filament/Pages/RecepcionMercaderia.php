@@ -599,6 +599,16 @@ class RecepcionMercaderia extends Page
             return $this->mensajeComprobanteEnErp($enErp, $ptovta, $comprobante);
         }
 
+        // Con guardado directo NO se manda al paso3, que es quien valida
+        // el duplicado sin mirar la cuenta: ese corte sólo aplica al
+        // guardar por la API. Con escritura directa el `id` incluye la
+        // cuenta y la hoja, así que un número de OTRO proveedor (o de
+        // otra hoja) no elige choque de clave — sólo corta `buscar()` de
+        // arriba, que es exactamente el caso que sí chocaría.
+        if (config('sis.guardado_directo')) {
+            return null;
+        }
+
         try {
             $ajena = $this->comprobanteErp()->recepcionEnErp((int) $recepcion->ptovta, (int) $recepcion->comprobante, (int) $recepcion->hoja);
         } catch (Exception $e) {

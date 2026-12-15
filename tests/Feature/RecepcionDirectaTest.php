@@ -356,4 +356,97 @@ class RecepcionDirectaTest extends TestCase
         // Sin escritura directa.
         $this->assertSame(0, DB::connection('mutualnew')->table('stkmov')->count());
     }
+
+    /**
+     * El número ya existe en el ERP con OTRO proveedor: con guardado
+     * directo no se corta, porque el `id` incluye la cuenta (y la hoja)
+     * y no hay choque de clave. Sólo corta `buscar()` (mismo proveedor +
+     * misma hoja), que es el caso que sí chocaría.
+     */
+    public function test_con_guardado_directo_no_corta_si_el_numero_es_de_otro_proveedor(): void
+    {
+        config(['sis.guardado_directo' => true]);
+
+        Http::fake([
+            '*/stock/depositos/*' => Http::response([
+                ['depcod' => 'D1', 'depnom' => 'Depósito Central', 'succod' => 3],
+            ]),
+            '*/compras-proveedores/cuentas/*' => Http::response([
+                ['ctacod' => '11961', 'ctanom' => 'PETZ MARICEL'],
+            ]),
+            '*/recepcion-mercaderia/paso1/*' => Http::response(['message' => 'OK']),
+            '*/recepcion-mercaderia/paso2/*' => Http::response(['message' => 'OK']),
+        ]);
+
+        $this->instance(ComprobanteErp::class, tap(Mockery::mock(ComprobanteErp::class), function ($mock) {
+            $mock->shouldReceive('buscar')->andReturn(null);
+            $mock->shouldReceive('recepcionEnErp')->andReturn([
+                'ptovta' => 3,
+                'comprobante' => 11,
+                'fecha' => '2026-02-20 00:00:00',
+                'proveedor' => null,
+                'proveedor_cod' => 11977,
+                'usuario' => 'Tbazan',
+                'hoja' => 1,
+                'origen' => 'stkmov',
+                'parcial' => false,
+            ]);
+        }));
+
+        $this->recepcion();
+
+        Livewire::test(RecepcionMercaderia::class)
+            ->set('recepcion', Recepcion::first()->id)
+            ->call('finalizar')
+            ->assertNotified('Recepción guardada');
+
+        $this->assertSame('finalizada', Recepcion::first()->estado);
+        $this->assertSame(1, DB::connection('mutualnew')->table('stkmov')->count());
+    }
+
+    /**
+     * Mismo caso sin el flag: manda al paso3, que rechaza el duplicado
+     * entre proveedores, así que nuestro control lo corta antes.
+     */
+    public function test_sin_guardado_directo_corta_si_el_numero_es_de_otro_proveedor(): void
+    {
+        config(['sis.guardado_directo' => false]);
+
+        Http::fake([
+            '*/stock/depositos/*' => Http::response([
+                ['depcod' => 'D1', 'depnom' => 'Depósito Central', 'succod' => 3],
+            ]),
+            '*/compras-proveedores/cuentas/*' => Http::response([
+                ['ctacod' => '11961', 'ctanom' => 'PETZ MARICEL'],
+            ]),
+            '*/recepcion-mercaderia/paso1/*' => Http::response(['message' => 'OK']),
+            '*/recepcion-mercaderia/paso2/*' => Http::response(['message' => 'OK']),
+            '*/recepcion-mercaderia/paso3/*' => Http::response(['message' => 'Movimiento de stock creado']),
+        ]);
+
+        $this->instance(ComprobanteErp::class, tap(Mockery::mock(ComprobanteErp::class), function ($mock) {
+            $mock->shouldReceive('buscar')->andReturn(null);
+            $mock->shouldReceive('recepcionEnErp')->andReturn([
+                'ptovta' => 3,
+                'comprobante' => 11,
+                'fecha' => '2026-02-20 00:00:00',
+                'proveedor' => null,
+                'proveedor_cod' => 11977,
+                'usuario' => 'Tbazan',
+                'hoja' => 1,
+                'origen' => 'stkmov',
+                'parcial' => false,
+            ]);
+        }));
+
+        $this->recepcion();
+
+        Livewire::test(RecepcionMercaderia::class)
+            ->set('recepcion', Recepcion::first()->id)
+            ->call('finalizar')
+            ->assertNotified('Comprobante ya existe en el ERP');
+
+        $this->assertSame('borrador', Recepcion::first()->estado);
+        $this->assertSame(0, DB::connection('mutualnew')->table('stkmov')->count());
+    }
 }

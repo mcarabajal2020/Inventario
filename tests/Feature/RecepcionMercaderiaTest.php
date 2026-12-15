@@ -29,6 +29,10 @@ class RecepcionMercaderiaTest extends TestCase
             'sis.empresa' => 'TEST',
             'sis.username' => null,
             'sis.password' => null,
+            // Estos tests prueban el camino por la API del ERP (el que
+            // usa producción). El guardado directo se prueba aparte en
+            // RecepcionDirectaTest.
+            'sis.guardado_directo' => false,
         ]);
 
         $user = new User(['sisusrcod' => 'test-user']);

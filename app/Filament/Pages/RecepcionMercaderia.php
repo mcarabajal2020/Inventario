@@ -7,6 +7,7 @@ use App\Models\RecepcionDetalle;
 use App\Models\User;
 use App\Services\ComprobanteErp;
 use App\Services\ControlAcceso;
+use App\Services\RecepcionDirecta;
 use App\Services\SisApiClient;
 use Exception;
 use Filament\Notifications\Notification;
@@ -916,25 +917,34 @@ class RecepcionMercaderia extends Page
 
             $this->api()->recepcionPaso2($fecha, $recepcion->ptovta, $recepcion->hoja);
 
-            // El ERP espera el número de comprobante en `remcbtnro` con el
-            // valor que cargó el usuario: la pantalla original de recepción
-            // (`recepcionMercaderia.blade.php`) tiene el campo Comprobante
-            // siempre `required` y lo manda tal cual, sin numeración
-            // automática (esa lógica existe sólo en la pantalla de *movimiento*
-            // de mercadería). Si el número no viene en `remcbtnro` el ERP lo
-            // recibe NULL y contesta *"Debe ingresar el número de comprobante
-            // manualmente"*.
-            $respuesta = $this->api()->recepcionPaso3(
-                $fecha,
-                $recepcion->ptovta,
-                $recepcion->proveedor_cod,
-                $recepcion->comprobante,
-                $recepcion->hoja,
-                $recepcion->deposito_cod,
-                $articulos
-            );
+            if (config('sis.guardado_directo')) {
+                // Guardado directo: se escribe en la base del ERP sin
+                // pasar por el paso3, que valida el duplicado por centro
+                // emisor + número + tipo de movimiento sin mirar la
+                // cuenta y rechaza un número que ya tiene otra recepción
+                // de otro proveedor (la pantalla del ERP sí lo permite).
+                $mensaje = app(RecepcionDirecta::class)->guardar($recepcion, $articulos);
+            } else {
+                // El ERP espera el número de comprobante en `remcbtnro` con el
+                // valor que cargó el usuario: la pantalla original de recepción
+                // (`recepcionMercaderia.blade.php`) tiene el campo Comprobante
+                // siempre `required` y lo manda tal cual, sin numeración
+                // automática (esa lógica existe sólo en la pantalla de *movimiento*
+                // de mercadería). Si el número no viene en `remcbtnro` el ERP lo
+                // recibe NULL y contesta *"Debe ingresar el número de comprobante
+                // manualmente"*.
+                $respuesta = $this->api()->recepcionPaso3(
+                    $fecha,
+                    $recepcion->ptovta,
+                    $recepcion->proveedor_cod,
+                    $recepcion->comprobante,
+                    $recepcion->hoja,
+                    $recepcion->deposito_cod,
+                    $articulos
+                );
 
-            $mensaje = is_array($respuesta) ? (string) ($respuesta['message'] ?? '') : (string) $respuesta;
+                $mensaje = is_array($respuesta) ? (string) ($respuesta['message'] ?? '') : (string) $respuesta;
+            }
 
         } catch (Exception $e) {
 
